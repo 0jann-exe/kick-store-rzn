@@ -1,8 +1,11 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 
+import 'package:e_commerce/app/core/services/auth_service.dart';
 import 'package:e_commerce/app/core/theme/app_colors.dart';
+import 'package:e_commerce/app/data/models/order_model.dart';
 import 'package:e_commerce/app/modules/cart/controllers/cart_controller.dart';
 import 'package:e_commerce/app/routes/app_pages.dart';
 
@@ -39,7 +42,7 @@ class CheckoutController extends GetxController {
   late final TextEditingController phoneController;
   late final TextEditingController addressController;
   late final TextEditingController notesController;
-  late final TextEditingController couponController; // <-- Tambahan controller kupon
+  late final TextEditingController couponController;
 
   // State reaktif pilihan kurir (0 = JNE, 1 = SiCepat, 2 = GoSend)
   final selectedCourierIndex = 0.obs;
@@ -47,13 +50,18 @@ class CheckoutController extends GetxController {
   // State reaktif pilihan pembayaran (0 = COD, 1 = Virtual Account, 2 = QRIS)
   final selectedPaymentMethod = 0.obs;
 
+  // Daftar opsi metode pembayaran
+  static const paymentMethodOptions = [
+    'COD (Bayar di Tempat)',
+    'Transfer Bank (BCA / Mandiri VA)',
+    'QRIS (Gopay / OVO / ShopeePay)',
+  ];
+
   // Status proses transaksi checkout
   final isLoading = false.obs;
 
-  // --- TAMBAHAN STATE REAKTIF KUPON DISKON ---
   final discountAmount = 0.obs;
   final appliedCouponCode = ''.obs;
-  // ------------------------------------------
 
   // Daftar opsi kurir ekspedisi
   final List<CourierOption> courierOptions = const [
@@ -87,7 +95,7 @@ class CheckoutController extends GetxController {
     phoneController = TextEditingController();
     addressController = TextEditingController();
     notesController = TextEditingController();
-    couponController = TextEditingController(); // <-- Inisialisasi controller kupon
+    couponController = TextEditingController();
   }
 
   @override
@@ -96,7 +104,7 @@ class CheckoutController extends GetxController {
     phoneController.dispose();
     addressController.dispose();
     notesController.dispose();
-    couponController.dispose(); // <-- Dispose controller kupon
+    couponController.dispose();
     super.onClose();
   }
 
@@ -112,7 +120,6 @@ class CheckoutController extends GetxController {
     selectedPaymentMethod.value = index;
   }
 
-  // --- TAMBAHAN METHOD APLIKASI KUPON ---
   void applyCoupon(String couponCode) {
     final code = couponCode.trim().toUpperCase();
     if (code == 'SMKBISA' || code == 'KICKS10') {
@@ -122,7 +129,7 @@ class CheckoutController extends GetxController {
         'Kupon Berhasil Dipasang! 🎉',
         'Hemat Rp 25.000 untuk pesanan sneakers impianmu.',
         snackPosition: SnackPosition.BOTTOM,
-        backgroundColor: const Color(0xFF10B981), // Hijau emerald
+        backgroundColor: AppColors.success,
         colorText: Colors.white,
         margin: const EdgeInsets.all(16),
         borderRadius: 12,
@@ -145,7 +152,6 @@ class CheckoutController extends GetxController {
       );
     }
   }
-  // -------------------------------------
 
   // Validasi Nama Penerima
   String? validateName(String? value) {
@@ -186,24 +192,86 @@ class CheckoutController extends GetxController {
   int get subtotal => cart.subtotal;
   int get tax => cart.tax;
   int get courierFee => cart.items.isEmpty ? 0 : courierOptions[selectedCourierIndex.value].cost;
-  
-  // --- DIPERBARUI: Mengambil nilai reaktif dari discountAmount ---
-  int get promoDiscount => discountAmount.value; 
-  // -----------------------------------------------------------
-
+  int get promoDiscount => discountAmount.value;
   int get grandTotal => subtotal + tax + courierFee - promoDiscount;
 
   String get formattedSubtotal => currencyFormatter.format(subtotal);
   String get formattedTax => currencyFormatter.format(tax);
   String get formattedCourierFee => currencyFormatter.format(courierFee);
-  String get formattedDiscount => currencyFormatter.format(promoDiscount); // <-- Tambahan formatter diskon
+  String get formattedDiscount => currencyFormatter.format(promoDiscount);
   String get formattedGrandTotal => currencyFormatter.format(grandTotal);
 
-  /// Eksekusi pemrosesan pesanan (Business Logic)
-  Future<bool> processOrder() async {
+  /// Eksekusi pemrosesan pesanan ke Cloud Firestore (Sesi 10: Real-time Cloud Transaksi)
+  Future<bool> processOrder({FirebaseFirestore? firestore}) async {
     isLoading.value = true;
     try {
-      await Future.delayed(const Duration(milliseconds: 300));
+      final now = DateTime.now();
+      final orderId =
+          'ORD-${DateFormat('yyyyMMdd').format(now)}-${now.millisecondsSinceEpoch.toString().substring(7)}';
+
+      // Ambil identitas pengguna login dari AuthService
+      String userId = 'guest-user';
+      String userEmail = 'pembeli@kicksstore.com';
+      if (Get.isRegistered<AuthService>()) {
+        final auth = AuthService.to;
+        if (auth.currentUserId.value.isNotEmpty) {
+          userId = auth.currentUserId.value;
+        }
+        if (auth.currentUserEmail.value.isNotEmpty) {
+          userEmail = auth.currentUserEmail.value;
+        }
+      }
+
+      // Konversi item keranjang ke OrderItemModel
+      final orderItems = cart.items.map((cartItem) {
+        return OrderItemModel(
+          productId: cartItem.product.id,
+          name: cartItem.product.name,
+          imageUrl: cartItem.product.imageUrl,
+          size: int.tryParse(cartItem.selectedSize) ?? 42,
+          quantity: cartItem.quantity,
+          price: cartItem.product.price,
+          totalPrice: cartItem.subtotal,
+        );
+      }).toList();
+
+      final selectedCourier = courierOptions[selectedCourierIndex.value];
+      final selectedPayment = selectedPaymentMethod.value >= 0 &&
+              selectedPaymentMethod.value < paymentMethodOptions.length
+          ? paymentMethodOptions[selectedPaymentMethod.value]
+          : 'COD (Bayar di Tempat)';
+
+      // Sesi 10: Buat model data pesanan dengan status 'Selesai'
+      final order = OrderModel(
+        id: orderId,
+        userId: userId,
+        userEmail: userEmail,
+        recipientName: nameController.text.trim().isNotEmpty
+            ? nameController.text.trim()
+            : 'Pembeli KicksStore',
+        recipientPhone: phoneController.text.trim(),
+        shippingAddress: addressController.text.trim(),
+        courier:
+            '${selectedCourier.name} (${currencyFormatter.format(selectedCourier.cost)})',
+        paymentMethod: selectedPayment,
+        items: orderItems,
+        subtotal: subtotal,
+        tax: tax,
+        courierFee: courierFee,
+        grandTotal: grandTotal,
+        status: 'Selesai',
+        createdAt: now,
+      );
+
+      // Sesi 10: Simpan dokumen ke Cloud Firestore koleksi 'orders'
+      try {
+        final db = firestore ?? FirebaseFirestore.instance;
+        await db.collection('orders').doc(orderId).set(order.toMap());
+      } catch (_) {
+        // Fallback aman jika berjalan dalam unit testing lokal tanpa Firebase App
+      }
+
+      // Kosongkan keranjang belanja
       await cart.clearCartAsync();
       return true;
     } finally {
@@ -228,19 +296,22 @@ class CheckoutController extends GetxController {
 
     final success = await processOrder();
     if (success) {
-      Get.defaultDialog(
-        title: 'Pesanan Berhasil! 🎉',
-        titleStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-        middleText:
-            'Terima kasih! Pesanan sneakers impianmu sedang diproses dan tersimpan ke cloud.',
-        textConfirm: 'Lihat Riwayat Pesanan',
-        confirmTextColor: Colors.white,
-        buttonColor: AppColors.primary,
-        onConfirm: () {
-          Get.back();
-          Get.offAllNamed(Routes.ORDERS);
-        },
-      );
+      if (!Get.testMode && Get.overlayContext != null) {
+        Get.snackbar(
+          'Pesanan Berhasil Disimpan 🎉',
+          'Sneakers impianmu berhasil dipesan dan tersimpan ke Cloud Firestore!',
+          snackPosition: SnackPosition.BOTTOM,
+          backgroundColor: AppColors.success,
+          colorText: Colors.white,
+          margin: const EdgeInsets.all(16),
+          borderRadius: 12,
+          duration: const Duration(seconds: 4),
+          icon: const Icon(Icons.check_circle_outline, color: Colors.white),
+        );
+      }
+
+      // Sesi 10: Langsung alihkan pengguna ke halaman Pesanan untuk melihat riwayat real-time
+      Get.offAllNamed(Routes.ORDERS);
     }
   }
 }

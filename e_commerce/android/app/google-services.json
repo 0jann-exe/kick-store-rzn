@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "182979105350",
+    "project_id": "kicksstore-rzn-flutter",
+    "storage_bucket": "kicksstore-rzn-flutter.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:182979105350:android:452e902b6a3e3cc5237047",
+        "android_client_info": {
+          "package_name": "com.ecommerce.e_commerce"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAXeVL34weymF_QKuBXcQhz7sFKnZlmDMM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
