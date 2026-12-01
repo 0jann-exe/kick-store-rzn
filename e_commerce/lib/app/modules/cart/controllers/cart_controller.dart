@@ -7,9 +7,8 @@ import 'package:e_commerce/app/data/local/cart_local_datasource.dart';
 import 'package:e_commerce/app/data/models/cart_item_model.dart';
 import 'package:e_commerce/app/data/models/product_model.dart';
 
-/// ViewModel untuk Manajemen Keranjang Belanja (Sesi 03 & 08: Reaktivitas & Persistensi Hive CE)
 class CartController extends GetxController {
-  // TUJUAN: Sumber penyimpanan fisik data keranjang ke memori HP melalui Hive CE Box.
+  // Sesi 03 & 08: Sentral Manajemen Keranjang Belanja Reaktif & Persisten NoSQL Hive CE
   final CartLocalDataSource? _localDataSource;
 
   CartController({CartLocalDataSource? localDataSource})
@@ -23,9 +22,11 @@ class CartController extends GetxController {
     return null;
   }
 
-  // TUJUAN: State reaktif daftar seluruh sepatu di keranjang belanja.
-  // MENGAPA .obs: Agar setiap penambahan, pengurangan, atau penghapusan item langsung merender ulang UI keranjang dan badge di AppBar.
+  // Daftar seluruh item di keranjang belanja
   final items = <CartItemModel>[].obs;
+
+  // Set ID item yang dicentang untuk checkout (Selective Checkout - Sesi 11 Polish UX)
+  final selectedItemIds = <String>{}.obs;
 
   final currencyFormatter = NumberFormat.currency(
     locale: 'id_ID',
@@ -33,25 +34,23 @@ class CartController extends GetxController {
     decimalDigits: 0,
   );
 
-  // PEMICU: Dipanggil otomatis oleh GetX saat controller pertama kali diinisialisasi.
-  // ALUR: Muat seluruh data keranjang yang tersimpan dari database Hive lokal.
   @override
   void onInit() {
     super.onInit();
     _loadCartFromStorage();
   }
 
-  /// Memuat keranjang dari memori penyimpanan lokal Hive
   void _loadCartFromStorage() {
     final ds = _dataSource;
     if (ds != null) {
       final savedItems = ds.getCartItems();
       if (savedItems.isNotEmpty) {
         items.assignAll(savedItems);
+        selectedItemIds.assignAll(savedItems.map((e) => e.id));
         return;
       }
     }
-    // Jika data lokal masih kosong, isi dengan item demo praktikum
+    // Jika local data source belum ada / kosong dan bukan di unit test tanpa mock, isi demo awal
     if (_localDataSource == null) {
       _seedInitialCartItems();
     }
@@ -70,55 +69,73 @@ class CartController extends GetxController {
           reviewCount: 312,
           imageUrl:
               'https://images.unsplash.com/photo-1552346154-21d32810aba3?auto=format&fit=crop&w=800&q=80',
-          description: 'Sepatu legendaris dengan material kulit premium.',
+          description:
+              'Sepatu legendaris dengan material kulit premium, bantalan Air-Sole klasik, dan sol traksi karet tangguh.',
         ),
         selectedSize: '42',
         quantity: 1,
       ),
       CartItemModel(
-        id: 'shoe-02_41',
+        id: 'shoe-03_41',
         product: const ProductModel(
-          id: 'shoe-02',
-          name: 'Adidas Ultraboost Light 23',
-          category: 'Running',
-          price: 3100000,
-          rating: 4.8,
-          reviewCount: 195,
+          id: 'shoe-03',
+          name: 'Puma Slipstream Retro Bball',
+          category: 'Casual',
+          price: 1499000,
+          rating: 4.7,
+          reviewCount: 84,
           imageUrl:
-              'https://images.unsplash.com/photo-1584735935682-2f2b69dff9d2?auto=format&fit=crop&w=800&q=80',
-          description: 'Sepatu lari paling responsif dengan bantalan Light BOOST.',
+              'https://images.unsplash.com/photo-1608231387042-66d1773070a5?auto=format&fit=crop&w=800&q=80',
+          description:
+              'Kembalinya siluet basket era 80-an dengan sentuhan suede lembut dan sol karet tebal.',
         ),
         selectedSize: '41',
         quantity: 1,
       ),
     ];
     items.assignAll(defaultItems);
+    selectedItemIds.assignAll(defaultItems.map((e) => e.id));
     for (final item in defaultItems) {
       _dataSource?.saveCartItem(item);
     }
   }
 
-  // Total jumlah pasang sepatu di keranjang
-  int get totalItemCount => items.fold(0, (sum, item) => sum + item.quantity);
+  // Daftar item yang sedang dicentang untuk checkout
+  List<CartItemModel> get selectedItems =>
+      items.where((item) => selectedItemIds.contains(item.id)).toList();
 
-  // Subtotal total belanja (sebelum pajak dan ongkir)
-  int get subtotal => items.fold(0, (sum, item) => sum + item.subtotal);
+  // Apakah seluruh item di keranjang sedang dicentang?
+  bool get isAllSelected =>
+      items.isNotEmpty && selectedItemIds.length == items.length;
 
-  // Pajak PPN 11%
+  // Total jumlah pasang sepatu yang dipilih untuk checkout
+  int get selectedItemCount =>
+      selectedItems.fold<int>(0, (sum, item) => sum + item.quantity);
+
+  // Total seluruh pasang sepatu di keranjang (untuk badge AppBar)
+  int get totalItemCount =>
+      items.fold<int>(0, (sum, item) => sum + item.quantity);
+
+  // Subtotal belanja (hanya menghitung item yang dicentang)
+  int get subtotal =>
+      selectedItems.fold<int>(0, (sum, item) => sum + item.subtotal);
+
+  // Pajak PPN 11% dari subtotal item yang dipilih
   int get tax => (subtotal * 0.11).round();
 
-  // Biaya kirim standar
-  int get shippingFee => items.isEmpty ? 0 : 25000;
+  // Biaya kirim standar (0 jika tidak ada item yang dipilih)
+  int get shippingFee => selectedItems.isEmpty ? 0 : 25000;
 
-  // Total pembayaran akhir
-  int get totalAmount => items.isEmpty ? 0 : subtotal + tax + shippingFee;
+  // Total pembayaran akhir item yang dipilih
+  int get totalAmount => subtotal + tax + shippingFee;
 
+  // Format String Mata Uang
   String get formattedSubtotal => currencyFormatter.format(subtotal);
   String get formattedTax => currencyFormatter.format(tax);
   String get formattedShippingFee => currencyFormatter.format(shippingFee);
   String get formattedTotalAmount => currencyFormatter.format(totalAmount);
 
-  /// Tambah item ke keranjang belanja (Async & Persistent)
+  // Tambah item ke keranjang (Async)
   Future<void> addItemAsync(ProductModel product,
       {int quantity = 1, String size = '42', bool showSnackbar = true}) async {
     final cartItemId = '${product.id}_$size';
@@ -138,8 +155,8 @@ class CartController extends GetxController {
       );
       items.add(savedItem);
     }
+    selectedItemIds.add(cartItemId);
 
-    // Simpan permanen ke Hive Box
     await _dataSource?.saveCartItem(savedItem);
 
     if (showSnackbar && !Get.testMode && Get.overlayContext != null) {
@@ -157,11 +174,12 @@ class CartController extends GetxController {
     }
   }
 
+  // Tambah item ke keranjang (Sync Wrapper untuk UI)
   void addItem(ProductModel product, {int quantity = 1, String size = '42'}) {
     addItemAsync(product, quantity: quantity, size: size);
   }
 
-  /// Tambah kuantitas 1 item (Async)
+  // Tambah kuantitas 1 item (Async)
   Future<void> increaseQuantityAsync(String cartItemId) async {
     final index = items.indexWhere((item) => item.id == cartItemId);
     if (index != -1) {
@@ -175,7 +193,7 @@ class CartController extends GetxController {
     increaseQuantityAsync(cartItemId);
   }
 
-  /// Kurangi kuantitas 1 item (Async)
+  // Kurangi kuantitas 1 item (Async)
   Future<void> decreaseQuantityAsync(String cartItemId) async {
     final index = items.indexWhere((item) => item.id == cartItemId);
     if (index != -1) {
@@ -193,10 +211,11 @@ class CartController extends GetxController {
     decreaseQuantityAsync(cartItemId);
   }
 
-  /// Hapus item dari keranjang (Async)
+  // Hapus item dari keranjang (Async)
   Future<void> removeItemAsync(String cartItemId, {bool showSnackbar = true}) async {
     final removedItem = items.firstWhereOrNull((item) => item.id == cartItemId);
     items.removeWhere((item) => item.id == cartItemId);
+    selectedItemIds.remove(cartItemId);
     await _dataSource?.removeCartItem(cartItemId);
 
     if (removedItem != null && showSnackbar && !Get.testMode && Get.overlayContext != null) {
@@ -209,7 +228,7 @@ class CartController extends GetxController {
         margin: const EdgeInsets.all(16),
         borderRadius: 12,
         duration: const Duration(seconds: 2),
-        icon: const Icon(Icons.delete_outline, color: Colors.white),
+        icon: const Icon(Icons.delete_outline_rounded, color: Colors.white),
       );
     }
   }
@@ -218,9 +237,38 @@ class CartController extends GetxController {
     removeItemAsync(cartItemId);
   }
 
-  /// Kosongkan seluruh keranjang belanja (Async)
+  // Toggle pilihan checkbox pada 1 item belanja (Selective Checkout)
+  void toggleSelectItem(String cartItemId) {
+    if (selectedItemIds.contains(cartItemId)) {
+      selectedItemIds.remove(cartItemId);
+    } else {
+      selectedItemIds.add(cartItemId);
+    }
+  }
+
+  // Centang semua / batalkan centang semua item
+  void toggleSelectAll(bool? selectAll) {
+    if (selectAll == true) {
+      selectedItemIds.assignAll(items.map((item) => item.id));
+    } else {
+      selectedItemIds.clear();
+    }
+  }
+
+  // Hapus hanya item-item yang sedang dicentang setelah checkout sukses
+  Future<void> removeSelectedItemsAsync() async {
+    final idsToRemove = selectedItemIds.toList();
+    for (final id in idsToRemove) {
+      await _dataSource?.removeCartItem(id);
+    }
+    items.removeWhere((item) => idsToRemove.contains(item.id));
+    selectedItemIds.clear();
+  }
+
+  // Kosongkan keranjang belanja (Async)
   Future<void> clearCartAsync() async {
     items.clear();
+    selectedItemIds.clear();
     await _dataSource?.clearCart();
   }
 

@@ -37,12 +37,15 @@ class CheckoutController extends GetxController {
   // GlobalKey untuk validasi form pengiriman
   final formKey = GlobalKey<FormState>();
 
-  // TextEditingController untuk form input pengiriman & kupon
+  // TextEditingController untuk form input pengiriman
   late final TextEditingController nameController;
   late final TextEditingController phoneController;
   late final TextEditingController addressController;
   late final TextEditingController notesController;
   late final TextEditingController couponController;
+
+  final appliedCouponCode = ''.obs;
+  final promoDiscount = 0.obs;
 
   // State reaktif pilihan kurir (0 = JNE, 1 = SiCepat, 2 = GoSend)
   final selectedCourierIndex = 0.obs;
@@ -59,9 +62,6 @@ class CheckoutController extends GetxController {
 
   // Status proses transaksi checkout
   final isLoading = false.obs;
-
-  final discountAmount = 0.obs;
-  final appliedCouponCode = ''.obs;
 
   // Daftar opsi kurir ekspedisi
   final List<CourierOption> courierOptions = const [
@@ -120,39 +120,6 @@ class CheckoutController extends GetxController {
     selectedPaymentMethod.value = index;
   }
 
-  void applyCoupon(String couponCode) {
-    final code = couponCode.trim().toUpperCase();
-    if (code == 'SMKBISA' || code == 'KICKS10') {
-      discountAmount.value = 25000;
-      appliedCouponCode.value = code;
-      Get.snackbar(
-        'Kupon Berhasil Dipasang! 🎉',
-        'Hemat Rp 25.000 untuk pesanan sneakers impianmu.',
-        snackPosition: SnackPosition.BOTTOM,
-        backgroundColor: AppColors.success,
-        colorText: Colors.white,
-        margin: const EdgeInsets.all(16),
-        borderRadius: 12,
-        duration: const Duration(seconds: 2),
-        icon: const Icon(Icons.local_offer_rounded, color: Colors.white),
-      );
-    } else {
-      discountAmount.value = 0;
-      appliedCouponCode.value = '';
-      Get.snackbar(
-        'Kupon Tidak Valid',
-        'Kode kupon promo tidak ditemukan atau telah kedaluwarsa.',
-        snackPosition: SnackPosition.BOTTOM,
-        backgroundColor: AppColors.error,
-        colorText: Colors.white,
-        margin: const EdgeInsets.all(16),
-        borderRadius: 12,
-        duration: const Duration(seconds: 2),
-        icon: const Icon(Icons.error_outline_rounded, color: Colors.white),
-      );
-    }
-  }
-
   // Validasi Nama Penerima
   String? validateName(String? value) {
     if (value == null || value.trim().isEmpty) {
@@ -192,14 +159,67 @@ class CheckoutController extends GetxController {
   int get subtotal => cart.subtotal;
   int get tax => cart.tax;
   int get courierFee => cart.items.isEmpty ? 0 : courierOptions[selectedCourierIndex.value].cost;
-  int get promoDiscount => discountAmount.value;
-  int get grandTotal => subtotal + tax + courierFee - promoDiscount;
+  int get grandTotal =>
+      subtotal + tax + courierFee - promoDiscount.value;
 
   String get formattedSubtotal => currencyFormatter.format(subtotal);
   String get formattedTax => currencyFormatter.format(tax);
   String get formattedCourierFee => currencyFormatter.format(courierFee);
-  String get formattedDiscount => currencyFormatter.format(promoDiscount);
+  String get formattedDiscount =>
+      currencyFormatter.format(promoDiscount.value);
   String get formattedGrandTotal => currencyFormatter.format(grandTotal);
+
+  void applyCoupon(String code) {
+    final normalizedCode = code.trim().toUpperCase();
+
+    if (normalizedCode.isEmpty) {
+      promoDiscount.value = 0;
+      appliedCouponCode.value = '';
+      Get.snackbar(
+        'Kupon Kosong',
+        'Masukkan kode kupon terlebih dahulu.',
+        snackPosition: SnackPosition.TOP,
+        backgroundColor: AppColors.error,
+        colorText: Colors.white,
+        margin: const EdgeInsets.all(16),
+        borderRadius: 12,
+      );
+      return;
+    }
+
+    int discount;
+    switch (normalizedCode) {
+      case 'SMKBISA':
+      case 'KICKS10':
+        discount = (subtotal * 10 / 100).round();
+        break;
+      default:
+        promoDiscount.value = 0;
+        appliedCouponCode.value = '';
+        Get.snackbar(
+          'Kupon Tidak Valid',
+          'Kode "$normalizedCode" tidak dapat digunakan.',
+          snackPosition: SnackPosition.TOP,
+          backgroundColor: AppColors.error,
+          colorText: Colors.white,
+          margin: const EdgeInsets.all(16),
+          borderRadius: 12,
+        );
+        return;
+    }
+
+    promoDiscount.value = discount;
+    appliedCouponCode.value = normalizedCode;
+    Get.snackbar(
+      'Kupon Berhasil',
+      'Diskon ${currencyFormatter.format(discount)} diterapkan.',
+      snackPosition: SnackPosition.TOP,
+      backgroundColor: AppColors.success,
+      colorText: Colors.white,
+      margin: const EdgeInsets.all(16),
+      borderRadius: 12,
+    );
+  }
 
   /// Eksekusi pemrosesan pesanan ke Cloud Firestore (Sesi 10: Real-time Cloud Transaksi)
   Future<bool> processOrder({FirebaseFirestore? firestore}) async {
@@ -222,8 +242,10 @@ class CheckoutController extends GetxController {
         }
       }
 
-      // Konversi item keranjang ke OrderItemModel
-      final orderItems = cart.items.map((cartItem) {
+      // Konversi item keranjang yang dipilih ke OrderItemModel
+      final itemsToCheckout =
+          cart.selectedItems.isNotEmpty ? cart.selectedItems : cart.items;
+      final orderItems = itemsToCheckout.map((cartItem) {
         return OrderItemModel(
           productId: cartItem.product.id,
           name: cartItem.product.name,
@@ -271,8 +293,12 @@ class CheckoutController extends GetxController {
         // Fallback aman jika berjalan dalam unit testing lokal tanpa Firebase App
       }
 
-      // Kosongkan keranjang belanja
-      await cart.clearCartAsync();
+      // Kosongkan hanya item yang di-checkout dari keranjang belanja
+      if (cart.selectedItems.isNotEmpty) {
+        await cart.removeSelectedItemsAsync();
+      } else {
+        await cart.clearCartAsync();
+      }
       return true;
     } finally {
       isLoading.value = false;

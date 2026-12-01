@@ -9,33 +9,26 @@ import 'package:e_commerce/app/modules/cart/controllers/cart_controller.dart';
 /// ViewModel untuk Halaman Beranda (Sesi 05: Integrasi REST API & Clean Architecture)
 class HomeController extends GetxController {
   // Sesi 05: Repository diinjeksi melalui Constructor Injection (IoC)
-  // TUJUAN: Sumber tunggal data produk dan operasi wishlist.
   final ProductRepository _productRepository;
 
   HomeController([ProductRepository? productRepository])
-      : _productRepository =
-            productRepository ?? Get.find<ProductRepository>();
+    : _productRepository = productRepository ?? Get.find<ProductRepository>();
 
-  // TUJUAN: Menyimpan nama kategori aktif untuk filter produk ('Semua', 'Running', dsb.).
-  // MENGAPA .obs: Agar saat kategori diklik, GridView langsung terfilter secara reaktif.
-  // HUBUNGAN KE TAMPILAN: Mengatur warna filter chip dan item yang tampil di katalog.
+  // State Reaktif Kategori & Wishlist
   final selectedCategory = 'Semua'.obs;
-
-  // TUJUAN: Menyimpan himpunan ID produk yang difavoritkan pengguna secara offline.
-  // MENGAPA .obs: Agar ikon hati di ProductCard otomatis berwarna merah jika id terdaftar.
-  // HUBUNGAN KE TAMPILAN: Ikon favorit di ProductCard berubah antara Icons.favorite dan Icons.favorite_border.
   final favoriteIds = <String>{}.obs;
 
-  // TUJUAN: Menandai apakah sedang berlangsung request data ke server API.
-  // MENGAPA .obs: Untuk mengontrol rendering antara Shimmer Loading dan katalog produk asli.
-  // HUBUNGAN KE TAMPILAN: Jika true, tampilkan ProductGridShimmer; jika false, tampilkan GridView produk.
-  final isLoading = false.obs;
+  // Sesi 11: State Reaktif Pencarian & Pengurutan (Search, Debounce & Sort)
+  final searchQuery = ''.obs;
+  final sortBy =
+      'default'.obs; // 'default', 'price_low', 'price_high', 'rating'
+  late final TextEditingController searchController;
 
-  // TUJUAN: Menyimpan pesan error jika pengambilan data gagal total.
-  // MENGAPA .obs: Agar pesan error bisa ditampilkan ke pengguna jika tidak ada cache lokal.
+  // Sesi 05: State Reaktif Jaringan (Loading & Error State)
+  final isLoading = false.obs;
   final errorMessage = ''.obs;
 
-  // TUJUAN: Daftar filter kategori horizontal di bawah banner promo.
+  // Daftar Kategori Sepatu
   final categories = <String>[
     'Semua',
     'Running',
@@ -44,8 +37,7 @@ class HomeController extends GetxController {
     'Lifestyle',
   ];
 
-  // TUJUAN: Menyimpan seluruh katalog produk sepatu yang berhasil dimuat dari API atau cache Hive.
-  // MENGAPA .obs: Agar antarmuka beranda ter-render ulang saat data produk tiba.
+  // Sesi 03 & 05: Model Data Type-Safe (List<ProductModel>)
   final products = <ProductModel>[].obs;
 
   // Fallback data lokal jika perangkat offline saat pertama kali aplikasi dibuka
@@ -124,11 +116,17 @@ class HomeController extends GetxController {
     ),
   ];
 
-  // PEMICU: Dipanggil otomatis oleh GetX saat controller pertama kali diinisialisasi.
-  // ALUR: Sinkronkan data favorit awal dari database Hive, isi fallback data lokal, dan lakukan fetchProducts().
   @override
   void onInit() {
     super.onInit();
+    // Sesi 11: Inisialisasi controller pencarian & worker debounce
+    searchController = TextEditingController();
+    debounce(
+      searchQuery,
+      (_) => products.refresh(),
+      time: const Duration(milliseconds: 300),
+    );
+
     // Sesi 07: Sinkronisasi data favorit dari database offline Hive CE
     favoriteIds.assignAll(_productRepository.getWishlist().map((e) => e.id));
     // Isi awal dengan data lokal agar UI langsung tampil cepat
@@ -137,9 +135,13 @@ class HomeController extends GetxController {
     fetchProducts();
   }
 
+  @override
+  void onClose() {
+    searchController.dispose();
+    super.onClose();
+  }
+
   /// Mengambil data katalog produk dari REST API dengan Result sealed class
-  // PEMICU: Dipanggil saat onInit() atau saat pengguna melakukan pull-to-refresh.
-  // ALUR: Mengaktifkan status loading, memanggil _productRepository.fetchProducts(), menangani Success/Failure.
   Future<void> fetchProducts() async {
     isLoading.value = true;
     errorMessage.value = '';
@@ -173,20 +175,79 @@ class HomeController extends GetxController {
   // Jumlah badge keranjang membaca langsung dari CartController
   int get cartCount => cartController.totalItemCount;
 
-  // Daftar produk yang difilter sesuai kategori aktif
+  // Sesi 11: Daftar produk yang difilter gabungan (Kategori, Query Pencarian, dan Sorting)
   List<ProductModel> get filteredProducts {
-    if (selectedCategory.value == 'Semua') {
-      return products;
+    List<ProductModel> result = List.from(products);
+
+    // 1. Filter berdasarkan Kategori
+    if (selectedCategory.value != 'Semua') {
+      result = result
+          .where(
+            (item) =>
+                item.category.toLowerCase() ==
+                selectedCategory.value.toLowerCase(),
+          )
+          .toList();
     }
-    return products
-        .where((item) =>
-            item.category.toLowerCase() == selectedCategory.value.toLowerCase())
-        .toList();
+
+    // 2. Filter berdasarkan Query Pencarian (Nama Sepatu atau Deskripsi)
+    final query = searchQuery.value.trim().toLowerCase();
+    if (query.isNotEmpty) {
+      result = result
+          .where(
+            (item) =>
+                item.name.toLowerCase().contains(query) ||
+                item.description.toLowerCase().contains(query),
+          )
+          .toList();
+    }
+
+    // 3. Pengurutan Data (Sorting)
+    switch (sortBy.value) {
+      case 'price_low':
+        result.sort((a, b) => a.price.compareTo(b.price));
+        break;
+      case 'price_high':
+        result.sort((a, b) => b.price.compareTo(a.price));
+        break;
+      case 'rating':
+        result.sort((a, b) => b.rating.compareTo(a.rating));
+        break;
+      case 'default':
+      default:
+        // Urutan standar / rekomendasi bawaan
+        break;
+    }
+
+    return result;
   }
 
   // Ubah kategori filter
   void changeCategory(String category) {
     selectedCategory.value = category;
+  }
+
+  /// Sesi 11: Handler perubahan input pencarian
+  void onSearchChanged(String val) {
+    searchQuery.value = val;
+  }
+
+  /// Sesi 11: Bersihkan kolom pencarian
+  void clearSearch() {
+    searchController.clear();
+    searchQuery.value = '';
+  }
+
+  /// Sesi 11: Set opsi pengurutan produk
+  void setSortBy(String sort) {
+    sortBy.value = sort;
+  }
+
+  /// Sesi 11: Reset seluruh filter (Kategori, Pencarian, dan Sorting)
+  void resetFilters() {
+    selectedCategory.value = 'Semua';
+    clearSearch();
+    sortBy.value = 'default';
   }
 
   // Tambah item ke keranjang belanja (Memanggil ViewModel CartController)
@@ -195,8 +256,6 @@ class HomeController extends GetxController {
   }
 
   // Sesi 07: Toggle status favorit dan simpan secara persisten ke database Hive CE
-  // PEMICU: Ikon hati pada kartu produk diklik oleh pengguna.
-  // ALUR: Cari produk berdasarkan id, panggil _productRepository.toggleWishlist, update state favoriteIds, tampilkan feedback snackbar.
   Future<void> toggleFavorite(String productId) async {
     final product = products.firstWhereOrNull((p) => p.id == productId);
     if (product == null) return;

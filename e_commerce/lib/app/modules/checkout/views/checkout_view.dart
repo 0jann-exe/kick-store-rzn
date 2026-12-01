@@ -348,7 +348,7 @@ class CheckoutView extends GetView<CheckoutController> {
                       ),
 
                       // --- BARIS DISKON KUPON (MUNCUL JIKA AKTIF) ---
-                      if (controller.promoDiscount > 0) ...[
+                      if (controller.promoDiscount.value > 0) ...[
                         const SizedBox(height: 6),
                         _buildPriceRow(
                           'Potongan Promo (${controller.appliedCouponCode.value})',
